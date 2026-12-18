@@ -190,7 +190,12 @@ async function main(): Promise<void> {
       resource: "endpointslices",
     });
     try {
-      const initial = await kube.getService("bun-svc");
+      assert.deepEqual(http.parseTarget("kubernetes://bun-svc.prod:http", { insecure: true }), {
+        scheme: "kubernetes",
+        authority: "",
+        endpoint: "bun-svc.prod:http",
+      });
+      const initial = await kube.getService("kubernetes://bun-svc");
       assert.equal(initial.length, 1);
       assert.equal(initial[0].metadata.zone, "zone-a");
       assert.deepEqual(initial[0].endpoints, ["grpc://10.9.0.1:9000"]);

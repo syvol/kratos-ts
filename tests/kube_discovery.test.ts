@@ -115,22 +115,88 @@ describe("Kubernetes native discovery (KubeDiscovery)", () => {
       namespace: "prod",
       portHint: 9000,
     });
-    expect(parseKubeTarget("kubernetes:///my-svc.prod:grpc", "default")).toEqual({
+    expect(parseKubeTarget("kubernetes://my-svc.prod:grpc", "default")).toEqual({
       service: "my-svc",
       namespace: "prod",
       portHint: "grpc",
     });
-    expect(parseKubeTarget("discovery:///prod/my-svc:9000", "default")).toEqual({
-      service: "my-svc",
-      namespace: "prod",
-      portHint: 9000,
+
+    // Two-slash kubernetes:// with named port (:grpc / :http) and ns/svc must not throw in parseTarget
+    expect(http.parseTarget("kubernetes://my-svc.prod:http", { insecure: true })).toEqual({
+      scheme: "kubernetes",
+      authority: "",
+      endpoint: "my-svc.prod:http",
     });
+    expect(http.parseTarget("kubernetes://prod/my-svc:9000", { insecure: true })).toEqual({
+      scheme: "kubernetes",
+      authority: "",
+      endpoint: "prod/my-svc:9000",
+    });
+
+    // Strictly reject three-slash kubernetes:/// and non-kubernetes schemes
+    expect(() => parseKubeTarget("kubernetes:///my-svc.prod:grpc")).toThrow();
+    expect(() => parseKubeTarget("discovery:///prod/my-svc:9000")).toThrow();
+    expect(() => http.parseTarget("kubernetes:///my-svc.prod:grpc", { insecure: true })).toThrow();
+    expect(() => new kgrpc.ClientChannel("kubernetes:///my-svc.prod:grpc")).toThrow();
 
     expect(() => parseKubeTarget("")).toThrow();
     expect(() => parseKubeTarget("prod/")).toThrow();
     expect(() => parseKubeTarget("/my-svc")).toThrow();
     expect(() => parseKubeTarget(":9000")).toThrow();
     expect(() => parseKubeTarget("a/b/c")).toThrow();
+    expect(() => http.parseTarget("kubernetes://", { insecure: true })).toThrow();
+    expect(() => http.parseTarget("kubernetes:///", { insecure: true })).toThrow();
+  });
+
+  it("auto-instantiates KubeDiscovery for kubernetes:// when discovery option is omitted", async () => {
+    const prevHost = process.env.KUBERNETES_SERVICE_HOST;
+    const prevPort = process.env.KUBERNETES_SERVICE_PORT;
+    delete process.env.KUBERNETES_SERVICE_HOST;
+    delete process.env.KUBERNETES_SERVICE_PORT;
+    try {
+      // Outside a cluster, omitting discovery on kubernetes:// delegates to KubeDiscovery()
+      expect(() => new kgrpc.ClientChannel("kubernetes://order-service.prod:grpc")).toThrow(
+        /KUBERNETES_SERVICE_HOST/,
+      );
+      expect(() => new http.Client("kubernetes://order-service.prod:http")).toThrow(
+        /KUBERNETES_SERVICE_HOST/,
+      );
+      // Generic discovery:/// still requires an explicit discovery instance
+      expect(() => new kgrpc.ClientChannel("discovery:///order-service")).toThrow(
+        /requires a discovery instance/,
+      );
+      expect(() => new http.Client("discovery:///order-service")).toThrow(
+        /requires a discovery instance/,
+      );
+
+      // KubeDiscovery must be paired with kubernetes://, not discovery:///
+      await using kubeDisc = new KubeDiscovery({ apiServer: "http://127.0.0.1:8001" });
+      expect(
+        () => new kgrpc.ClientChannel("discovery:///order-service", { discovery: kubeDisc }),
+      ).toThrow(/kubernetes:\/\//);
+      expect(
+        () => new http.Client("discovery:///order-service", { discovery: kubeDisc }),
+      ).toThrow(/kubernetes:\/\//);
+
+      // When KUBERNETES_SERVICE_HOST is set, both clients construct an owned KubeDiscovery and close cleanly
+      process.env.KUBERNETES_SERVICE_HOST = "127.0.0.1";
+      process.env.KUBERNETES_SERVICE_PORT = "6443";
+      const ch = new kgrpc.ClientChannel("kubernetes://order-service.prod:grpc");
+      await ch.close();
+      const cli = new http.Client("kubernetes://order-service.prod:http");
+      await cli.close();
+    } finally {
+      if (prevHost !== undefined) {
+        process.env.KUBERNETES_SERVICE_HOST = prevHost;
+      } else {
+        delete process.env.KUBERNETES_SERVICE_HOST;
+      }
+      if (prevPort !== undefined) {
+        process.env.KUBERNETES_SERVICE_PORT = prevPort;
+      } else {
+        delete process.env.KUBERNETES_SERVICE_PORT;
+      }
+    }
   });
 
   it("handles Endpoints getService, watch, BOOKMARK, 410 Gone re-LIST, and dynamic token rotation", async () => {
@@ -509,7 +575,7 @@ describe("Kubernetes native discovery (KubeDiscovery)", () => {
     expect(unnamedSlice[0].endpoints).toEqual(["grpc://10.0.0.5:7000", "http://10.0.0.5:7000"]);
   });
 
-  it("load-balances real gRPC (kubernetes:///) and HTTP (discovery:///) clients over real TCP K8s API server", async () => {
+  it("load-balances real gRPC and HTTP clients via kubernetes:// over real TCP K8s API server", async () => {
     const makeSvc = (podLabel: string) => ({
       async getItem(req: GetItemRequest) {
         return { item: { id: req.id, name: podLabel } };
@@ -596,8 +662,8 @@ describe("Kubernetes native discovery (KubeDiscovery)", () => {
         resource: "endpoints",
       });
 
-      // 1. gRPC client using sercand/kuberesolver-style `kubernetes:///` URI
-      await using ch = await kgrpc.newChannel("kubernetes:///testservice.prod:grpc", {
+      // 1. gRPC client using two-slash `kubernetes://` URI (with named port :grpc)
+      await using ch = await kgrpc.newChannel("kubernetes://testservice.prod:grpc", {
         discovery: kubeDisc,
         selectorBuilder: selector.wrr.newBuilder(),
         block: true,
@@ -611,8 +677,8 @@ describe("Kubernetes native discovery (KubeDiscovery)", () => {
       }
       expect(grpcHits).toEqual({ "pod-1": 3, "pod-2": 3 });
 
-      // 2. HTTP client sharing the exact same KubeDiscovery via `discovery:///`
-      await using httpClient = await http.newClient("discovery:///testservice.prod:http", {
+      // 2. HTTP client sharing the exact same KubeDiscovery via two-slash `kubernetes://`
+      await using httpClient = await http.newClient("kubernetes://testservice.prod:http", {
         discovery: kubeDisc,
         selectorBuilder: selector.wrr.newBuilder(),
         block: true,

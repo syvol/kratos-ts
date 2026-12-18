@@ -1,4 +1,5 @@
 import type { DescMessage } from "@bufbuild/protobuf";
+import { KubeDiscovery } from "../../contrib/registry/kubernetes/index.js";
 import { registerSchema } from "../../encoding/base.js";
 import * as errors from "../../errors/index.js";
 import { mergeToClientContext } from "../../metadata/index.js";
@@ -7,11 +8,14 @@ import type { Discovery } from "../../registry/base.js";
 import * as selector from "../../selector/index.js";
 import { Header, withClientTransport } from "../index.js";
 import {
+  SCHEME_DISCOVERY,
   SCHEME_HTTP,
   SCHEME_HTTPS,
+  SCHEME_KUBERNETES,
   defaultCallInfo,
   isDiscoveryScheme,
   normalizeCallOptions,
+  parseDiscoveryEndpoint,
   type CallInfo,
   type CallOption,
   type HTTPCallOptionInput,
@@ -40,6 +44,14 @@ export interface Target {
 }
 
 export function parseTarget(endpoint: string, options: { insecure: boolean }): Target {
+  const disc = parseDiscoveryEndpoint(endpoint);
+  if (disc !== null) {
+    return {
+      scheme: disc.scheme,
+      authority: "",
+      endpoint: disc.target,
+    };
+  }
   let raw = endpoint.trim();
   if (!raw.includes("://")) {
     const prefix = options.insecure ? SCHEME_HTTP : SCHEME_HTTPS;
@@ -141,6 +153,7 @@ export class Client implements AsyncDisposable {
   private readonly target: Target;
   private readonly selectorInst: selector.Selector;
   private readonly resolver: selector.Resolver | null;
+  private readonly ownedDiscovery: KubeDiscovery | null;
   private started = false;
   private closed = false;
 
@@ -172,14 +185,27 @@ export class Client implements AsyncDisposable {
     const builder = options?.selectorBuilder ?? selector.globalSelector();
     this.selectorInst = builder.build();
 
-    if (options?.discovery && isDiscoveryScheme(this.target.scheme)) {
-      const discTarget =
-        this.target.authority && this.target.endpoint
-          ? `${this.target.authority}/${this.target.endpoint}`
-          : this.target.endpoint || this.target.authority;
+    if (isDiscoveryScheme(this.target.scheme)) {
+      let disc: Discovery | undefined = options?.discovery;
+      if (this.target.scheme === SCHEME_DISCOVERY && disc instanceof KubeDiscovery) {
+        throw new Error(
+          "KubeDiscovery uses the 'kubernetes://' scheme (e.g. 'kubernetes://service.namespace:port'), not 'discovery:///'",
+        );
+      }
+      if (!disc && this.target.scheme === SCHEME_KUBERNETES) {
+        const autoKube = new KubeDiscovery();
+        this.ownedDiscovery = autoKube;
+        disc = autoKube;
+      } else if (!disc) {
+        throw new Error(
+          `${this.target.scheme}:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`,
+        );
+      } else {
+        this.ownedDiscovery = null;
+      }
       this.resolver = new selector.Resolver(
-        options.discovery,
-        discTarget,
+        disc,
+        this.target.endpoint,
         SCHEME_HTTP,
         this.selectorInst,
         {
@@ -187,11 +213,8 @@ export class Client implements AsyncDisposable {
           subsetSize: this.subsetSize,
         },
       );
-    } else if (isDiscoveryScheme(this.target.scheme) && !options?.discovery) {
-      throw new Error(
-        `${this.target.scheme}:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`,
-      );
     } else {
+      this.ownedDiscovery = null;
       this.resolver = null;
     }
   }
@@ -219,6 +242,9 @@ export class Client implements AsyncDisposable {
     this.closed = true;
     if (this.resolver !== null) {
       await this.resolver.close();
+    }
+    if (this.ownedDiscovery !== null) {
+      await this.ownedDiscovery.close();
     }
   }
 

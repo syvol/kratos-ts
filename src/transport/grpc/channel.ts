@@ -1,11 +1,11 @@
 import * as grpc from "@grpc/grpc-js";
+import { KubeDiscovery } from "../../contrib/registry/kubernetes/index.js";
 import * as errors from "../../errors/index.js";
 import type { Middleware } from "../../middleware/base.js";
 import type { Discovery } from "../../registry/base.js";
 import * as selector from "../../selector/index.js";
+import { SCHEME_DISCOVERY, SCHEME_KUBERNETES, parseDiscoveryEndpoint } from "../http/calloption.js";
 
-const SCHEME_DISCOVERY = "discovery";
-const SCHEME_KUBERNETES = "kubernetes";
 const SCHEME_GRPC = "grpc";
 const SCHEME_GRPCS = "grpcs";
 
@@ -56,6 +56,7 @@ export class ClientChannel implements AsyncDisposable {
   private readonly insecure: boolean;
   private readonly selectorInst: selector.Selector;
   private readonly resolver: selector.Resolver | null;
+  private readonly ownedDiscovery: KubeDiscovery | null;
 
   private directClient: grpc.Client | null = null;
   private readonly subchannels = new Map<string, grpc.Client>();
@@ -73,29 +74,33 @@ export class ClientChannel implements AsyncDisposable {
     this.block = options?.block ?? false;
     this.channelOptions = options?.channelOptions;
 
-    const raw = endpoint.trim();
-    const hasScheme = raw.includes("://");
-    const parsed = new URL(hasScheme ? raw : `${SCHEME_GRPC}://${raw}`);
-    const scheme = parsed.protocol.endsWith(":") ? parsed.protocol.slice(0, -1) : parsed.protocol;
-
-    this.isDiscovery = scheme === SCHEME_DISCOVERY || scheme === SCHEME_KUBERNETES;
-    this.insecure = this.credentials === undefined && scheme !== SCHEME_GRPCS;
-
     const builder = options?.selectorBuilder ?? selector.globalSelector();
     this.selectorInst = builder.build();
 
-    if (this.isDiscovery) {
-      if (!options?.discovery) {
+    const discParsed = parseDiscoveryEndpoint(endpoint);
+    if (discParsed !== null) {
+      this.isDiscovery = true;
+      this.insecure = this.credentials === undefined;
+      let disc: Discovery | undefined = options?.discovery;
+      if (discParsed.scheme === SCHEME_DISCOVERY && disc instanceof KubeDiscovery) {
         throw new Error(
-          `${scheme}:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`,
+          "KubeDiscovery uses the 'kubernetes://' scheme (e.g. 'kubernetes://service.namespace:port'), not 'discovery:///'",
         );
       }
-      const rawPath = parsed.pathname.length > 1 ? parsed.pathname.slice(1) : "";
-      const serviceName =
-        parsed.host && rawPath ? `${parsed.host}/${rawPath}` : rawPath || parsed.host;
+      if (!disc && discParsed.scheme === SCHEME_KUBERNETES) {
+        const autoKube = new KubeDiscovery();
+        this.ownedDiscovery = autoKube;
+        disc = autoKube;
+      } else if (!disc) {
+        throw new Error(
+          `${discParsed.scheme}:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`,
+        );
+      } else {
+        this.ownedDiscovery = null;
+      }
       this.resolver = new selector.Resolver(
-        options.discovery,
-        serviceName,
+        disc,
+        discParsed.target,
         SCHEME_GRPC,
         this.selectorInst,
         {
@@ -106,6 +111,13 @@ export class ClientChannel implements AsyncDisposable {
         },
       );
     } else {
+      const raw = endpoint.trim();
+      const hasScheme = raw.includes("://");
+      const parsed = new URL(hasScheme ? raw : `${SCHEME_GRPC}://${raw}`);
+      const scheme = parsed.protocol.endsWith(":") ? parsed.protocol.slice(0, -1) : parsed.protocol;
+      this.isDiscovery = false;
+      this.insecure = this.credentials === undefined && scheme !== SCHEME_GRPCS;
+      this.ownedDiscovery = null;
       this.resolver = null;
     }
   }
@@ -180,6 +192,9 @@ export class ClientChannel implements AsyncDisposable {
     this.closed = true;
     if (this.resolver !== null) {
       await this.resolver.close();
+    }
+    if (this.ownedDiscovery !== null) {
+      await this.ownedDiscovery.close();
     }
     if (this.directClient !== null) {
       this.directClient.close();

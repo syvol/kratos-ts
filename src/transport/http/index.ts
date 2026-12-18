@@ -7,6 +7,7 @@ export {
   SCHEME_HTTP,
   SCHEME_HTTPS,
   isDiscoveryScheme,
+  parseDiscoveryEndpoint,
   type CallInfo,
   defaultCallInfo,
   type CallOption,

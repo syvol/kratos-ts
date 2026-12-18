@@ -166,24 +166,29 @@ function instancesEqual(a: readonly ServiceInstance[], b: readonly ServiceInstan
 }
 
 /**
- * Parse a Kratos `discovery:///` or `kubernetes:///` target into a {@link KubeTarget}.
+ * Parse a Kratos `kubernetes://` target into a {@link KubeTarget}.
  *
- * Supported forms (matching `sercand/kuberesolver` and Kubernetes DNS conventions):
- * - `"my-svc"`
- * - `"my-svc:9000"`
- * - `"my-svc:grpc"`
- * - `"my-svc.prod:9000"`
- * - `"my-svc.prod.svc.cluster.local:grpc"`
- * - `"prod/my-svc:9000"`
- * - `"kubernetes:///my-svc.prod:grpc"` / `"discovery:///my-svc.prod:9000"`
+ * Supported forms:
+ * - `"kubernetes://my-svc"` / `"my-svc"`
+ * - `"kubernetes://my-svc:9000"` / `"my-svc:9000"`
+ * - `"kubernetes://my-svc:grpc"` / `"my-svc:grpc"`
+ * - `"kubernetes://my-svc.prod:9000"` / `"my-svc.prod:9000"`
+ * - `"kubernetes://my-svc.prod.svc.cluster.local:grpc"`
+ * - `"kubernetes://prod/my-svc:9000"` / `"prod/my-svc:9000"`
  */
 export function parseKubeTarget(target: string, defaultNamespace = "default"): KubeTarget {
   let raw = target.trim();
-  for (const prefix of ["kubernetes:///", "discovery:///", "kubernetes://", "discovery://"]) {
-    if (raw.startsWith(prefix)) {
-      raw = raw.slice(prefix.length).trim();
-      break;
+  if (raw.startsWith("kubernetes://")) {
+    raw = raw.slice("kubernetes://".length).trim();
+    if (raw.startsWith("/")) {
+      throw new Error(
+        `Invalid Kubernetes discovery target ${JSON.stringify(target)}: expected 'kubernetes://<target>'`,
+      );
     }
+  } else if (raw.includes("://")) {
+    throw new Error(
+      `Invalid Kubernetes discovery target ${JSON.stringify(target)}: expected 'kubernetes://<target>'`,
+    );
   }
   if (!raw) {
     throw new Error("Kubernetes discovery target cannot be empty");

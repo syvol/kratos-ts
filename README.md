@@ -135,9 +135,9 @@ await metadata.appendToClientContext("x-md-global-user", "张三", async () => {
 });
 ```
 
-### 3. Kubernetes Native Discovery (`KubeDiscovery` — `kuberesolver` Equivalent)
+### 3. Kubernetes Native Discovery (`kubernetes://` — `kuberesolver` Equivalent)
 
-`kratos-ts/contrib/registry/kubernetes` watches Kubernetes `v1/Endpoints` or `discovery.k8s.io/v1/EndpointSlices` directly over built-in `node:http` / `node:https` with **zero third-party dependencies** (automatically reading in-cluster ServiceAccount Token with rotation support, CA cert, and Namespace). Both `discovery:///` and `kubernetes:///` URIs work identically for HTTP and gRPC clients:
+`kratos-ts/contrib/registry/kubernetes` watches Kubernetes `v1/Endpoints` or `discovery.k8s.io/v1/EndpointSlices` directly over built-in `node:http` / `node:https` with **zero third-party dependencies** (automatically reading in-cluster ServiceAccount Token with rotation support, CA cert, and Namespace). Use `kubernetes://<service>[.<namespace>][:<port>]` (or `kubernetes://<namespace>/<service>[:<port>]`) across both HTTP and gRPC clients:
 
 ```ts
 import { selector } from "kratos-ts";
@@ -146,10 +146,14 @@ import * as grpc from "kratos-ts/transport/grpc";
 import * as http from "kratos-ts/transport/http";
 import { TestService } from "./gen/testservice/v1/testservice_pb.js";
 
+// Inside a Pod, omitting `discovery` automatically creates an in-cluster KubeDiscovery():
+// await using ch = await grpc.newChannel("kubernetes://order-service.prod:grpc", { block: true });
+
+// Or share a customized KubeDiscovery (e.g. EndpointSlices + zone routing) across HTTP & gRPC:
 await using kube = new KubeDiscovery({ resource: "endpointslices" });
 
 // gRPC client with SubChannelPool + P2C(EWMA) + same-zone routing
-await using ch = await grpc.newChannel("kubernetes:///order-service.prod:grpc", {
+await using ch = await grpc.newChannel("kubernetes://order-service.prod:grpc", {
   discovery: kube,
   selectorBuilder: selector.p2c.newBuilder(),
   nodeFilters: process.env.POD_ZONE
@@ -160,7 +164,7 @@ await using ch = await grpc.newChannel("kubernetes:///order-service.prod:grpc", 
 const grpcStub = grpc.createClient(TestService, ch);
 
 // HTTP client sharing the exact same KubeDiscovery
-await using cli = await http.newClient("discovery:///order-service.prod:http", {
+await using cli = await http.newClient("kubernetes://order-service.prod:http", {
   discovery: kube,
   block: true,
 });

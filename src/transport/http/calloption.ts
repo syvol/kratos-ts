@@ -9,8 +9,46 @@ export const SCHEME_KUBERNETES = "kubernetes";
 export const SCHEME_HTTP = "http";
 export const SCHEME_HTTPS = "https";
 
+const DISCOVERY_URI_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/;
+
 export function isDiscoveryScheme(scheme: string): boolean {
   return scheme === SCHEME_DISCOVERY || scheme === SCHEME_KUBERNETES;
+}
+
+/**
+ * Parse a `kubernetes://...` or `discovery:///...` endpoint URI without going through WHATWG `new URL`
+ * (which rejects non-numeric named ports like `kubernetes://order-service.prod:grpc`).
+ *
+ * `kubernetes://` strictly uses two-slash form (`kubernetes://<service>[.<namespace>][:<port>]`).
+ */
+export function parseDiscoveryEndpoint(
+  rawEndpoint: string,
+): { scheme: string; target: string } | null {
+  const raw = rawEndpoint.trim();
+  const m = DISCOVERY_URI_RE.exec(raw);
+  if (!m) {
+    return null;
+  }
+  const scheme = m[1].toLowerCase();
+  if (!isDiscoveryScheme(scheme)) {
+    return null;
+  }
+  const rest = m[2];
+  if (scheme === SCHEME_KUBERNETES) {
+    if (rest.startsWith("/") || !rest.trim()) {
+      throw new Error(
+        `Invalid kubernetes:// endpoint ${JSON.stringify(rawEndpoint)}: expected 'kubernetes://<service>[.<namespace>][:<port>]'`,
+      );
+    }
+    return { scheme, target: rest.trim() };
+  }
+  const target = (rest.startsWith("/") ? rest.slice(1) : rest).trim();
+  if (!target) {
+    throw new Error(
+      `Invalid ${scheme}:// endpoint ${JSON.stringify(rawEndpoint)}: missing service target`,
+    );
+  }
+  return { scheme, target };
 }
 
 /**
