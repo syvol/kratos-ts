@@ -1,0 +1,111 @@
+{
+  "name": "kratos-ts",
+  "version": "0.1.0",
+  "description": "TypeScript microservice client & governance framework 100% wire-compatible with go-kratos v3 and kratos-py",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "protoc-gen-ts-kratos-http": "./dist/bin/protoc-gen-ts-kratos-http.js",
+    "protoc-gen-ts-kratos-errors": "./dist/bin/protoc-gen-ts-kratos-errors.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.js"
+    },
+    "./context": {
+      "types": "./dist/context/index.d.ts",
+      "import": "./dist/context/index.js"
+    },
+    "./errors": {
+      "types": "./dist/errors/index.d.ts",
+      "import": "./dist/errors/index.js"
+    },
+    "./metadata": {
+      "types": "./dist/metadata/index.d.ts",
+      "import": "./dist/metadata/index.js"
+    },
+    "./encoding": {
+      "types": "./dist/encoding/index.d.ts",
+      "import": "./dist/encoding/index.js"
+    },
+    "./transport": {
+      "types": "./dist/transport/index.d.ts",
+      "import": "./dist/transport/index.js"
+    },
+    "./transport/http": {
+      "types": "./dist/transport/http/index.d.ts",
+      "import": "./dist/transport/http/index.js"
+    },
+    "./transport/grpc": {
+      "types": "./dist/transport/grpc/index.d.ts",
+      "import": "./dist/transport/grpc/index.js"
+    },
+    "./middleware": {
+      "types": "./dist/middleware/index.d.ts",
+      "import": "./dist/middleware/index.js"
+    },
+    "./registry": {
+      "types": "./dist/registry/index.d.ts",
+      "import": "./dist/registry/index.js"
+    },
+    "./selector": {
+      "types": "./dist/selector/index.d.ts",
+      "import": "./dist/selector/index.js"
+    },
+    "./contrib/otel": {
+      "types": "./dist/contrib/otel/index.d.ts",
+      "import": "./dist/contrib/otel/index.js"
+    },
+    "./protoc": {
+      "types": "./dist/protoc/index.d.ts",
+      "import": "./dist/protoc/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "proto",
+    "README.md"
+  ],
+  "scripts": {
+    "gen:proto": "protoc --plugin=protoc-gen-es=./node_modules/.bin/protoc-gen-es -I ./proto --es_out=./src/gen --es_opt=target=ts,import_extension=.js proto/errors/errors.proto proto/google/api/annotations.proto proto/google/api/http.proto proto/google/api/httpbody.proto proto/google/rpc/status.proto proto/google/rpc/error_details.proto proto/grpc/health/v1/health.proto proto/grpc/reflection/v1alpha/reflection.proto proto/grpc/reflection/v1/reflection.proto",
+    "gen:test-proto": "mkdir -p tests/gen && protoc -I ./tests/protos -I ./proto --plugin=protoc-gen-es=./node_modules/.bin/protoc-gen-es --plugin=protoc-gen-ts-kratos-http=./dist/bin/protoc-gen-ts-kratos-http.js --plugin=protoc-gen-ts-kratos-errors=./dist/bin/protoc-gen-ts-kratos-errors.js --es_out=./tests/gen --es_opt=target=ts,import_extension=.js --ts-kratos-http_out=./tests/gen --ts-kratos-http_opt=target=ts,import_extension=.js --ts-kratos-errors_out=./tests/gen --ts-kratos-errors_opt=target=ts,import_extension=.js tests/protos/testservice/v1/testservice.proto tests/protos/testservice/v1/error_reason.proto tests/protos/binding/test.proto proto/errors/errors.proto proto/google/api/annotations.proto proto/google/api/http.proto proto/google/api/httpbody.proto",
+    "build": "rm -rf dist && tsup && chmod +x dist/bin/protoc-gen-ts-kratos-http.js dist/bin/protoc-gen-ts-kratos-errors.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@bufbuild/protoplugin": "^2.17.0",
+    "ws": "^8.18.0"
+  },
+  "peerDependencies": {
+    "@grpc/grpc-js": "^1.12.0",
+    "@opentelemetry/api": "^1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@grpc/grpc-js": {
+      "optional": true
+    },
+    "@opentelemetry/api": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "^2.17.0",
+    "@grpc/grpc-js": "^1.14.7",
+    "@opentelemetry/api": "^1.10.0",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.2",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
