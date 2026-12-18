@@ -5,8 +5,13 @@ import { Header, type HeaderInitInput } from "../index.js";
 
 export const CONTENT_TYPE_JSON = "application/json";
 export const SCHEME_DISCOVERY = "discovery";
+export const SCHEME_KUBERNETES = "kubernetes";
 export const SCHEME_HTTP = "http";
 export const SCHEME_HTTPS = "https";
+
+export function isDiscoveryScheme(scheme: string): boolean {
+  return scheme === SCHEME_DISCOVERY || scheme === SCHEME_KUBERNETES;
+}
 
 /**
  * Mutable per-call configuration populated by CallOptions / HTTPCallOptions.

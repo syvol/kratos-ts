@@ -7,10 +7,10 @@ import type { Discovery } from "../../registry/base.js";
 import * as selector from "../../selector/index.js";
 import { Header, withClientTransport } from "../index.js";
 import {
-  SCHEME_DISCOVERY,
   SCHEME_HTTP,
   SCHEME_HTTPS,
   defaultCallInfo,
+  isDiscoveryScheme,
   normalizeCallOptions,
   type CallInfo,
   type CallOption,
@@ -172,10 +172,14 @@ export class Client implements AsyncDisposable {
     const builder = options?.selectorBuilder ?? selector.globalSelector();
     this.selectorInst = builder.build();
 
-    if (options?.discovery && this.target.scheme === SCHEME_DISCOVERY) {
+    if (options?.discovery && isDiscoveryScheme(this.target.scheme)) {
+      const discTarget =
+        this.target.authority && this.target.endpoint
+          ? `${this.target.authority}/${this.target.endpoint}`
+          : this.target.endpoint || this.target.authority;
       this.resolver = new selector.Resolver(
         options.discovery,
-        this.target.endpoint,
+        discTarget,
         SCHEME_HTTP,
         this.selectorInst,
         {
@@ -183,8 +187,10 @@ export class Client implements AsyncDisposable {
           subsetSize: this.subsetSize,
         },
       );
-    } else if (this.target.scheme === SCHEME_DISCOVERY && !options?.discovery) {
-      throw new Error(`discovery:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`);
+    } else if (isDiscoveryScheme(this.target.scheme) && !options?.discovery) {
+      throw new Error(
+        `${this.target.scheme}:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`,
+      );
     } else {
       this.resolver = null;
     }

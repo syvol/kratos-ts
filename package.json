@@ -64,6 +64,14 @@
       "types": "./dist/contrib/otel/index.d.ts",
       "import": "./dist/contrib/otel/index.js"
     },
+    "./contrib/registry": {
+      "types": "./dist/contrib/registry/index.d.ts",
+      "import": "./dist/contrib/registry/index.js"
+    },
+    "./contrib/registry/kubernetes": {
+      "types": "./dist/contrib/registry/kubernetes/index.d.ts",
+      "import": "./dist/contrib/registry/kubernetes/index.js"
+    },
     "./protoc": {
       "types": "./dist/protoc/index.d.ts",
       "import": "./dist/protoc/index.js"

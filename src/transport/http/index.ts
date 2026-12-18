@@ -3,8 +3,10 @@ export { HTTPTransport, type HTTPTransportInit } from "./transport.js";
 export {
   CONTENT_TYPE_JSON,
   SCHEME_DISCOVERY,
+  SCHEME_KUBERNETES,
   SCHEME_HTTP,
   SCHEME_HTTPS,
+  isDiscoveryScheme,
   type CallInfo,
   defaultCallInfo,
   type CallOption,

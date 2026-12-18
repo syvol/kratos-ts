@@ -5,6 +5,7 @@ import type { Discovery } from "../../registry/base.js";
 import * as selector from "../../selector/index.js";
 
 const SCHEME_DISCOVERY = "discovery";
+const SCHEME_KUBERNETES = "kubernetes";
 const SCHEME_GRPC = "grpc";
 const SCHEME_GRPCS = "grpcs";
 
@@ -77,7 +78,7 @@ export class ClientChannel implements AsyncDisposable {
     const parsed = new URL(hasScheme ? raw : `${SCHEME_GRPC}://${raw}`);
     const scheme = parsed.protocol.endsWith(":") ? parsed.protocol.slice(0, -1) : parsed.protocol;
 
-    this.isDiscovery = scheme === SCHEME_DISCOVERY;
+    this.isDiscovery = scheme === SCHEME_DISCOVERY || scheme === SCHEME_KUBERNETES;
     this.insecure = this.credentials === undefined && scheme !== SCHEME_GRPCS;
 
     const builder = options?.selectorBuilder ?? selector.globalSelector();
@@ -85,9 +86,13 @@ export class ClientChannel implements AsyncDisposable {
 
     if (this.isDiscovery) {
       if (!options?.discovery) {
-        throw new Error(`discovery:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`);
+        throw new Error(
+          `${scheme}:/// endpoint ${JSON.stringify(endpoint)} requires a discovery instance`,
+        );
       }
-      const serviceName = parsed.pathname.length > 1 ? parsed.pathname.slice(1) : parsed.host;
+      const rawPath = parsed.pathname.length > 1 ? parsed.pathname.slice(1) : "";
+      const serviceName =
+        parsed.host && rawPath ? `${parsed.host}/${rawPath}` : rawPath || parsed.host;
       this.resolver = new selector.Resolver(
         options.discovery,
         serviceName,

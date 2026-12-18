@@ -3,7 +3,10 @@
  * + HTTP Client (Unary, SSE, WebSocket) + gRPC ClientChannel + AsyncLocalStorage AppInfo & Metadata under Bun.
  */
 import assert from "node:assert/strict";
+import nodeHttp from "node:http";
+import type { AddressInfo } from "node:net";
 import { App, fromAppContext, metadata, middleware, registry } from "../src/index.js";
+import { KubeDiscovery } from "../src/contrib/registry/kubernetes/index.js";
 import * as errors from "../src/errors/index.js";
 import * as kgrpc from "../src/transport/grpc/index.js";
 import * as http from "../src/transport/http/index.js";
@@ -126,6 +129,88 @@ async function main(): Promise<void> {
   }
 
   assert.equal((await disc.getService("bun-app")).length, 0);
+
+  // 3. Zero-dependency KubeDiscovery (EndpointSlices LIST + streaming NDJSON Watch) over real node:http under Bun
+  const watchResSet = new Set<nodeHttp.ServerResponse>();
+  const mockKube = nodeHttp.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const slice1 = {
+      metadata: {
+        name: "bun-svc-slice-1",
+        namespace: "prod",
+        resourceVersion: "1",
+        labels: { "kubernetes.io/service-name": "bun-svc" },
+      },
+      endpoints: [
+        {
+          addresses: ["10.9.0.1"],
+          conditions: { ready: true },
+          zone: "zone-a",
+          targetRef: { uid: "bun-uid-1", name: "bun-pod-1" },
+        },
+      ],
+      ports: [{ name: "grpc", port: 9000, protocol: "TCP", appProtocol: "kubernetes.io/h2c" }],
+    };
+
+    if (url.searchParams.get("watch") !== "true") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ metadata: { resourceVersion: "1" }, items: [slice1] }));
+      return;
+    }
+
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.write(
+      `${JSON.stringify({
+        type: "MODIFIED",
+        object: {
+          ...slice1,
+          metadata: { ...slice1.metadata, resourceVersion: "2" },
+          endpoints: [
+            ...slice1.endpoints,
+            {
+              addresses: ["10.9.0.2"],
+              conditions: { ready: true },
+              zone: "zone-b",
+              targetRef: { uid: "bun-uid-2", name: "bun-pod-2" },
+            },
+          ],
+        },
+      })}\n`,
+    );
+    watchResSet.add(res);
+    res.on("close", () => watchResSet.delete(res));
+  });
+
+  await new Promise<void>((resolve) => mockKube.listen(0, "127.0.0.1", resolve));
+  const kubePort = (mockKube.address() as AddressInfo).port;
+  try {
+    const kube = new KubeDiscovery({
+      apiServer: `http://127.0.0.1:${kubePort}`,
+      namespace: "prod",
+      resource: "endpointslices",
+    });
+    try {
+      const initial = await kube.getService("bun-svc");
+      assert.equal(initial.length, 1);
+      assert.equal(initial[0].metadata.zone, "zone-a");
+      assert.deepEqual(initial[0].endpoints, ["grpc://10.9.0.1:9000"]);
+
+      const watcher = await kube.watch("bun-svc");
+      const batch1 = await watcher.next();
+      assert.equal(batch1.length, 1);
+      const batch2 = await watcher.next();
+      assert.equal(batch2.length, 2);
+      assert.equal(batch2[1].metadata.zone, "zone-b");
+      await watcher.stop();
+    } finally {
+      await kube.close();
+    }
+  } finally {
+    for (const r of watchResSet) r.end();
+    mockKube.closeAllConnections?.();
+    await new Promise<void>((resolve) => mockKube.close(() => resolve()));
+  }
+
   console.log("BUN_SMOKE_OK");
 }
 

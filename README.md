@@ -15,7 +15,7 @@ TypeScript microservice framework (Client + Server + `App` + `protoc` plugins) 1
 - **`App` Lifecycle (`kratos-ts`)**: Coordinates multi-protocol Servers, graceful OS signal handling (`SIGINT` / `SIGTERM`), `Registrar` register/deregister, `fromAppContext()`, and `beforeStart` / `afterStart` / `beforeStop` / `afterStop` hooks.
 - **Governance & Observability**:
   - `errors`: HTTP <-> gRPC status mapping, immutable `KratosError`, `errors.Status` & `google.rpc.Status` round-trip.
-  - `selector` & `registry`: `WRR` (default), `P2C` + `EWMA`, `Random`, 32-bit FNV-1a `Subset(25)`, `NodeFilter` (`version`, `metadata`), `Resolver`, `MemoryDiscovery`.
+  - `selector` & `registry`: `WRR` (default), `P2C` + `EWMA`, `Random`, 32-bit FNV-1a `Subset(25)`, `NodeFilter` (`version`, `metadata`), `Resolver`, `MemoryDiscovery`, plus zero-dependency Kubernetes `Endpoints` / `EndpointSlices` discovery (`kratos-ts/contrib/registry/kubernetes`).
   - `middleware` & `contrib/otel`: `chain`, `Matcher`, `selector`, `metadata`, `recovery`, `logging` (`Redacter`), `circuitbreaker` (`SREBreaker`), `ratelimit` (`BBRLimiter` / `TokenBucketLimiter`), and OpenTelemetry W3C TraceContext.
 - **Bundled `protoc` Plugins**:
   - `protoc-gen-ts-kratos-http` (generates operation constants, `<Svc>HTTPServer` + `register<Svc>HTTPServer`, and `<Svc>HTTPClient`)
@@ -132,6 +132,37 @@ const grpcStub = grpc.createClient(TestService, grpcChannel);
 await metadata.appendToClientContext("x-md-global-user", "张三", async () => {
   console.log("HTTP:", (await httpStub.getItem({ id: "1" })).item?.name);
   console.log("gRPC:", (await grpcStub.getItem({ id: "1" })).item?.name);
+});
+```
+
+### 3. Kubernetes Native Discovery (`KubeDiscovery` — `kuberesolver` Equivalent)
+
+`kratos-ts/contrib/registry/kubernetes` watches Kubernetes `v1/Endpoints` or `discovery.k8s.io/v1/EndpointSlices` directly over built-in `node:http` / `node:https` with **zero third-party dependencies** (automatically reading in-cluster ServiceAccount Token with rotation support, CA cert, and Namespace). Both `discovery:///` and `kubernetes:///` URIs work identically for HTTP and gRPC clients:
+
+```ts
+import { selector } from "kratos-ts";
+import { KubeDiscovery } from "kratos-ts/contrib/registry/kubernetes";
+import * as grpc from "kratos-ts/transport/grpc";
+import * as http from "kratos-ts/transport/http";
+import { TestService } from "./gen/testservice/v1/testservice_pb.js";
+
+await using kube = new KubeDiscovery({ resource: "endpointslices" });
+
+// gRPC client with SubChannelPool + P2C(EWMA) + same-zone routing
+await using ch = await grpc.newChannel("kubernetes:///order-service.prod:grpc", {
+  discovery: kube,
+  selectorBuilder: selector.p2c.newBuilder(),
+  nodeFilters: process.env.POD_ZONE
+    ? [selector.filter.metadata("zone", process.env.POD_ZONE)]
+    : [],
+  block: true,
+});
+const grpcStub = grpc.createClient(TestService, ch);
+
+// HTTP client sharing the exact same KubeDiscovery
+await using cli = await http.newClient("discovery:///order-service.prod:http", {
+  discovery: kube,
+  block: true,
 });
 ```
 

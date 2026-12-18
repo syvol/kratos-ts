@@ -16,6 +16,8 @@ export default defineConfig([
       "registry/index": "src/registry/index.ts",
       "selector/index": "src/selector/index.ts",
       "contrib/otel/index": "src/contrib/otel/index.ts",
+      "contrib/registry/index": "src/contrib/registry/index.ts",
+      "contrib/registry/kubernetes/index": "src/contrib/registry/kubernetes/index.ts",
       "protoc/index": "src/protoc/index.ts",
     },
     format: ["esm"],
